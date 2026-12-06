@@ -145,12 +145,9 @@ class DeepSeekHandler:
             self.context.append({"role": "user", "content": resp})
 
     async def _handle_rollback(self, steps: int = 1, by_error: bool = False) -> None:
-        rollback_per_step = 1 if by_error else 2
-        required_length = steps * rollback_per_step
-        rollback_position = -rollback_per_step * steps
-
-        if len(self.context) >= required_length:
-            self.context = self.context[:rollback_position]
+        turn_starts = [i for i, message in enumerate(self.context) if message["role"] == "user"]
+        if 0 < steps <= len(turn_starts):
+            del self.context[turn_starts[-steps] :]
             action_desc = f"回滚 {steps} 条输入" if by_error else f"回滚 {steps} 轮对话"
             status_msg = f"Oops! 连接异常，已自动{action_desc}。" if by_error else f"已{action_desc}。"
 
@@ -173,18 +170,19 @@ class DeepSeekHandler:
             return False
 
         try:
-            result = await registry.execute_tool_call(message.tool_calls[0])
+            results = [
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": await registry.execute_tool_call(call),
+                }
+                for call in message.tool_calls
+            ]
         except Exception:
             self.context.pop()
             return False
 
-        self.context.append(
-            {
-                "role": "tool",
-                "tool_call_id": message.tool_calls[0].id,
-                "content": result,
-            }
-        )
+        self.context.extend(results)
         return True
 
     async def _get_response_message(self) -> Message | None:
